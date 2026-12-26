@@ -1,0 +1,82 @@
+name: Readme examples
+on:
+  push:
+    branches: [actions-examples-2612]
+permissions:
+  contents: read
+jobs:
+  layertrail:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Make a Dockerfile
+        run: |
+          echo 'test' > note
+          printf 'FROM scratch\nCOPY note /app/note\n' > Dockerfile
+      - run: docker build -t local:check .
+      - uses: BackendCat/try-out/layertrail@c22eb6ddef1fa01e9db6ef74851c112ddc7c66d1
+        with:
+          image: local:check
+  aptlint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Make a small package
+        run: |
+          mkdir -p pool sample/DEBIAN
+          cat > sample/DEBIAN/control <<'CONTROL'
+          Package: sample
+          Version: 1.0
+          Maintainer: Example <example@example.org>
+          Architecture: all
+          Description: Test package
+          CONTROL
+          dpkg-deb --build sample pool/
+      - run: |
+          mkdir stage
+          cp -a pool stage/
+          cd stage
+          dpkg-scanpackages --multiversion pool > Packages
+          gzip -k Packages
+      - uses: BackendCat/try-out/aptlint@c22eb6ddef1fa01e9db6ef74851c112ddc7c66d1
+        with:
+          path: stage
+  git-verify-range:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Get an independent public example and its policy
+        run: |
+          url=https://raw.githubusercontent.com/BackendCat/git-verify-range/e9a0a013c564c621db8a0660934fb10083a8d843/example
+          curl -qfsSLO "$url/signers"
+          curl -qfsSLO "$url/history.bundle"
+      - id: candidate
+        run: |
+          git clone --bare history.bundle app.git
+          tip=$(git -C app.git rev-parse HEAD)
+          echo "tip=$tip" >> "$GITHUB_OUTPUT"
+      - uses: BackendCat/try-out/git-verify-range@c22eb6ddef1fa01e9db6ef74851c112ddc7c66d1
+        with:
+          repository: app.git
+          range: 0244da4ce05200827ef415c18a74ae7ff687a4ca..${{ steps.candidate.outputs.tip }}
+          signers: signers
+  attested:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          url=https://github.com/jqlang/jq/releases/download/jq-1.8.2
+          curl -fsSLO "$url/jq-linux-amd64"
+          curl -fsSLO "$url/jq-attestation.json"
+      - uses: BackendCat/try-out/attested@c22eb6ddef1fa01e9db6ef74851c112ddc7c66d1
+        with:
+          file: jq-linux-amd64
+          bundle: jq-attestation.json
+          repo: jqlang/jq
+          tag: jq-1.8.2
+          workflow: ci.yml
