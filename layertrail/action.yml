@@ -16,7 +16,7 @@ runs:
         PATTERN: ${{ inputs.fail-if-hidden }}
       run: |
         set -euo pipefail
-        fail() { printf '### layertrail could not run\n\n%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; exit 2; }
+        fail() { printf '### layertrail could not run\n\n%s\n' "$1" | tee -a "$GITHUB_STEP_SUMMARY"; exit 2; }
         [[ $(uname -sm) == 'Linux x86_64' ]] || fail 'Use an x86-64 Linux runner.'
         work=$(mktemp -d "$RUNNER_TEMP/layertrail.XXXXXXXX")
         trap 'rm -rf -- "$work"' EXIT

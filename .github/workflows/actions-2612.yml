@@ -52,18 +52,16 @@ jobs:
           curl -qfsSL --retry 2 "$url/signers" -o "$name.signers"
           git clone -q --bare history.bundle app.git
           base=HEAD^
-          tag=v0.1.0
-          if [[ $SCENARIO == finding ]]; then base=HEAD~2; tag=v0.1.1; fi
-          curl -qfsSL --retry 2 https://github.com/BackendCat/vintage/releases/download/v0.1.0/vintage-0.1.0-linux-x86_64.tar.gz -o "$name.download"
+          tag=jq-1.8.2
+          if [[ $SCENARIO == finding ]]; then base=HEAD~2; tag=jq-1.8.1; fi
+          release=https://github.com/jqlang/jq/releases/download/jq-1.8.2
+          curl -qfsSL --retry 2 "$release/jq-linux-amd64" -o "$name.download"
+          curl -qfsSL --retry 2 "$release/jq-attestation.json" -o "$name.bundle"
           {
             printf 'SAMPLE<<END\n%s\nEND\nIMAGE_INPUT<<END\n%s\nEND\n' "$name" "$image"
             printf 'EXPECTED_TAG=%s\n' "$tag"
             printf 'RANGE_INPUT=%s..%s\n' "$(git -C app.git rev-parse "$base")" "$(git -C app.git rev-parse HEAD)"
           } >> "$GITHUB_ENV"
-          if [[ $SCENARIO == filename ]]; then
-            hash=$(sha256sum < "$name.download")
-            curl -qsS -D - -o /dev/null "https://api.github.com/repos/BackendCat/vintage/attestations/sha256:${hash%% *}" | grep -iE '^HTTP|^x-ratelimit-'
-          fi
           if [[ $SCENARIO == broken ]]; then
             # Return the small checksum file instead of each archive. Leave the Actions unchanged.
             mkdir "$RUNNER_TEMP/shim"
@@ -93,9 +91,10 @@ jobs:
         if: "!cancelled()"
         with:
           file: ${{ env.SAMPLE }}.download
-          repo: BackendCat/vintage
+          bundle: ${{ env.SAMPLE }}.bundle
+          repo: jqlang/jq
           tag: ${{ env.EXPECTED_TAG }}
-          workflow: release.yml
+          workflow: ci.yml
   formats:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

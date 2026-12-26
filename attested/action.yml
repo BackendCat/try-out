@@ -13,6 +13,9 @@ inputs:
   workflow:
     description: Expected workflow file name, such as release.yml.
     required: true
+  bundle:
+    description: Local attestation file. Otherwise look up the SHA-256 on GitHub.
+    default: ''
 runs:
   using: composite
   steps:
@@ -22,9 +25,10 @@ runs:
         REPO: ${{ inputs.repo }}
         TAG: ${{ inputs.tag }}
         WORKFLOW: ${{ inputs.workflow }}
+        BUNDLE: ${{ inputs.bundle }}
       run: |
         set -euo pipefail
-        fail() { printf '### attested could not run\n\n%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; exit 2; }
+        fail() { printf '### attested could not run\n\n%s\n' "$1" | tee -a "$GITHUB_STEP_SUMMARY"; exit 2; }
         [[ $(uname -sm) == 'Linux x86_64' ]] || fail 'Use an x86-64 Linux runner.'
         work=$(mktemp -d "$RUNNER_TEMP/attested.XXXXXXXX")
         trap 'rm -rf -- "$work"' EXIT
@@ -38,13 +42,16 @@ runs:
         [[ -n $TAG && -n $WORKFLOW ]] || fail 'Supply the expected tag and workflow.'
         [[ $ARTIFACT != -* ]] || ARTIFACT=./$ARTIFACT
         [[ -f $ARTIFACT ]] || fail 'Supply a downloaded file.'
-        hash=$(sha256sum < "$ARTIFACT") || fail 'Cannot read the file.'
-        curl -qfsSL --proto '=https' --retry 2 --max-time 90 -o "$work/record.json" \
-          "https://api.github.com/repos/$REPO/attestations/sha256:${hash%% *}" || fail 'Cannot fetch the public build record.'
+        if [[ -z $BUNDLE ]]; then
+          BUNDLE=$work/record.json
+          hash=$(sha256sum < "$ARTIFACT") || fail 'Cannot read the file.'
+          curl -qfsSL --proto '=https' --retry 2 --max-time 90 -o "$BUNDLE" \
+            "https://api.github.com/repos/$REPO/attestations/sha256:${hash%% *}" || fail 'Cannot fetch the public build record. Try a local bundle.'
+        fi
         gh attestation trusted-root > "$work/root.jsonl" || fail 'Cannot refresh the Sigstore root.'
         status=0
         "$work/attested" verify "$ARTIFACT" --repo "$REPO" --tag "$TAG" --workflow "$WORKFLOW" \
-          --bundle "$work/record.json" --root "$work/root.jsonl" > "$work/report" 2>&1 || status=$?
+          --bundle "$BUNDLE" --root "$work/root.jsonl" > "$work/report" 2>&1 || status=$?
         # Indent untrusted output as code. Keep it out of runner commands and below the summary limit.
         {
           printf '### attested (exit %s)\n\n' "$status"
