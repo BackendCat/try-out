@@ -1,0 +1,9 @@
+name: control-echo
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  say:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hello
