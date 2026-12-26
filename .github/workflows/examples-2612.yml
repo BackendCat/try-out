@@ -70,9 +70,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - run: |
-          url=https://github.com/jqlang/jq/releases/download/jq-1.8.2
-          curl -fsSLO "$url/jq-linux-amd64"
-          curl -fsSLO "$url/jq-attestation.json"
+          url=https://github.com/jqlang/jq/releases
+          curl -fsSLO --retry 2 "$url/download/jq-1.8.2/{jq-linux-amd64,jq-attestation.json}"
       - uses: BackendCat/try-out/attested@c22eb6ddef1fa01e9db6ef74851c112ddc7c66d1
         with:
           file: jq-linux-amd64
