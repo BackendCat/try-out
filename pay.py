@@ -1,2 +1,2 @@
 def pay(amount):
-    return amount
+    return amount * 2
