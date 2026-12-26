@@ -1,0 +1,9 @@
+name: control-request
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: BackendCat/runewarn@v0.1.0
