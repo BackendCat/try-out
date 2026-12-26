@@ -45,3 +45,46 @@ jobs:
                   print(repr(f), error.errno)
           PY
           fi
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: '1.93.0'
+      TARGET: ${{ matrix.target }}
+      CARGO_BUILD_JOBS: '1'
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare toolchain and check hashed inputs
+        run: |
+          ulimit -f 400000
+          uname -sm
+          shasum -a 256 -c SHA256SUMS
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
+          rustc -Vv
+          if [[ $(uname) == Darwin ]]; then
+            case $(uname -m) in
+              arm64) cpu=arm64; hash=d80e5fa36f2b14005e5bb35d3a72818acb1aea9a081af05340a000e5fbdb2f76 ;;
+              x86_64) cpu=amd64; hash=bb211f2b31f2b3bc60562b44cc1e3b712a16a98e9072968ba255beb04cefcfdf ;;
+            esac
+            curl -qfsSL --retry 3 "https://dl.k8s.io/release/v1.34.1/bin/darwin/$cpu/kubectl" -o kubectl
+            echo "$hash  kubectl" | shasum -a 256 -c -
+            chmod +x kubectl
+          fi
+      - name: Compare installed programs
+        shell: /bin/bash -e {0}
+        run: /bin/bash native.sh
