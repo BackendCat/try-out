@@ -78,9 +78,33 @@ def keepmounts(stage, binary):
     storage = storage.replace("this processor has no AVX2, which keepmounts needs", "checker stopped on an illegal instruction")
     main = Path("keepmounts").read_text()
     # A Unix socket on macOS does not establish local Linux bind identity.
-    start = main.index("    local_host()\n    live = live_root(current)")
-    main = main[:start] + '''    require(sys.platform != "darwin", "check host folders on the Linux Docker host")
-''' + main[start:]
+    def inject(marker, prefix):
+        nonlocal main
+        if main.count(marker) != 1:
+            raise ValueError("changed keepmounts control flow")
+        main = main.replace(marker, prefix + marker)
+
+    inject("def check(config, key, service, opts):", """class DesktopBind(Unknown):
+    pass
+
+
+def refuse_bind(rows, kind):
+    if sys.platform == "darwin" and any(row.get(kind) == "bind" for row in rows):
+        raise DesktopBind("check host folders on the Linux Docker host")
+
+
+""")
+    inject('    project = identifier(config["name"])', """    refuse_bind(service.get("volumes", []), "type")
+""")
+    inject("    image = local_image(service, name, opts.command)\n", """    for container in found:
+        refuse_bind(container["Mounts"], "Type")
+""")
+    inject("        except Unknown as error:", """        except DesktopBind:
+            raise
+""")
+    inject("    local_host()\n    live = live_root(current)", """    if sys.platform == "darwin":
+        raise DesktopBind("check host folders on the Linux Docker host")
+""")
     launcher = stage / "keepmounts"
     with launcher.open("xb") as out:
         out.write(b"#!/usr/bin/env -S python3 -I\n")

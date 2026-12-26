@@ -5,6 +5,7 @@ Run from the project root. Review source changes before updating the digest.
 """
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import re
 
@@ -53,7 +54,50 @@ CLAUSE = re.compile(r"(?m)^[ \t]*(?:(requires|ensures)(?:[ \t]+\w+)?|ghost(?:[ \
 ATTR = re.compile(r"(?m)^[ \t]*#!?\[(?:targets\(~+\)|dialect\(Rust\)|partial|total|derive\([\w, ]+\))\][ \t]*$")
 
 
-def erase(src):
+FIELDS = {
+    "_deps/passhash/hashing/sha256/src/stream.rt": "waits",
+    "_deps/passhash/hashing/sha2_512/src/stream.rt": "waits",
+    "_deps/rattle/examples/zlib/common/src/target.rt": "inside full",
+    "_deps/rattle/examples/zlib/format/src/huffman.rt": "each agree",
+    "_deps/rattle/examples/zlib/format/src/bits.rt": "within",
+    "_deps/rattle/examples/zlib/inflate/src/symbols.rt": "room same",
+    "_deps/rattle/examples/zlib/inflate/src/table.rt": "fit",
+    "third_party/exograph/exo_bignum/src/modulus.rt": "fit valid",
+    "third_party/exograph/exo_der/src/reader.rt": "within",
+    "third_party/exograph/exo_ecdsa/src/lib.rt": "fit",
+    "third_party/exograph/exo_ecdsa/src/point.rt": "valid",
+}
+MODELS = {
+    "third_party/exograph/exo_bignum/src/modulus.rt": "Elem Modulus",
+    "third_party/hognose/x509/src/cert.rt": "Cert",
+    "document/src/lib.rt": "Node Element",
+    "_deps/rattle/examples/zlib/common/src/target.rt": "Target",
+    "_deps/rattle/examples/zlib/format/src/huffman.rt": "Code",
+    "_deps/rattle/examples/zlib/format/src/bits.rt": "Bits",
+}
+
+
+def erase(src, name="", project=""):
+    if name == "third_party/zstd_decoder/src/lib.rs":
+        # Only the Rattle module is part of this build.
+        alternate = src[src.index("#[cfg(stripped)]"):src.index("#[doc(hidden)]\npub mod huf4;")]
+        if hashlib.sha256(alternate.encode()).hexdigest() != "b32a097080066cf2a1e93da5f68379740a631faefa01bb84d0d29a7fac3e0ef5":
+            raise ValueError("changed zstd module")
+        src = src.replace(alternate, "")
+    if name in FIELDS:
+        for field in FIELDS[name].split():
+            src, count = re.subn(r"(?m)^    ghost " + field + r": \{[^{}]*\},$", "", src)
+            if count != 1:
+                raise ValueError(f"expected ghost field {field}")
+    if project == "attested" and name == "cli/src/main.rt":
+        for pattern, expected in [(r"    ghost paths: \{ specs.Paths \}", 4),
+                                  (r"    ghost path: \{ List . \}", 2),
+                                  (r"    always io \{ .* \}", 4)]:
+            src, count = re.subn("(?m)^" + pattern + "$", "", src)
+            if count != expected:
+                raise ValueError("changed file session")
+    if project in ("evtx", "attested"):
+        src = re.sub(r"(?m)^    panics_only_if \{ ⊤ \}$", "", src)
     code = mask(src)
     edits = []
     at = 0
@@ -89,13 +133,20 @@ def erase(src):
             raise ValueError("overlapping edits")
         src = src[:start] + new + src[stop:]
         end = start
+    if name in MODELS and "Model" in src:
+        src = re.sub(r"(?m)^use (core|std)::marker::Model;$", "", src)
+        for model in MODELS[name].split():
+            # A runtime item left inside an impl prevents this match.
+            src, count = re.subn(r"(?m)^impl(?:<'a>)? Model for " + model + r"(?:<'a>)? \{\s*\}$", "", src)
+            if count != 1:
+                raise ValueError(f"unexpected Model for {model}")
     if re.search(r"\b(ghost|requires|ensures|unsafe)\b|prove!|\balways\s+io\s*\{|"
                  r"#!?\[(targets|dialect|partial|total|never_panics|unconfined|keyed_by)\b",
                  mask(src)):
         raise ValueError("unsupported syntax")
     remaining = mask(src)
     for attr in re.finditer(r"#!?\s*\[([^\]]*)\]", remaining):
-        if not re.fullmatch(r"(?:test|cfg\(test\)|derive\((?:Clone|Copy|PartialEq|Eq|Debug|Default|Hash|Ord|PartialOrd|,| )+\)|inline(?:\(always\))?)", attr[1]):
+        if not re.fullmatch(r"(?:test|cfg\(test\)|derive\((?:Clone|Copy|PartialEq|Eq|Debug|Default|Hash|Ord|PartialOrd|,| )+\)|inline(?:\((?:always|never)\))?|forbid\(unsafe_code\)|allow\(clippy::(?:manual_div_ceil|too_many_arguments)\)|doc\(hidden\)|non_exhaustive)", attr[1]):
             raise ValueError("unknown attribute: " + attr[1])
     if re.search(r"\b(?:panics_only_if|invariant|decreases|unconfined|Model|keyed_by|never_panics)\b|\b(?:include|asm|global_asm|prove)\s*!|\bextern\s+~", remaining):
         raise ValueError("unreviewed construct")
@@ -114,19 +165,58 @@ const NOFOLLOW: i32 = 0x100;
 const NONBLOCK: i32 = 4;"""
 
 
-def adapt(name, src):
+def adapt(name, src, project=""):
     def change(old, new):
         nonlocal src
         if src.count(old) != 1:
             raise ValueError(f"{name} expected once: {old}")
         src = src.replace(old, new)
-    if name == "cli/src/main.rt" and "env::try_args()" in src:
+    if name.endswith("/src/main.rt") and "fn main() -> u8" in src:
+        src = re.sub(r"fn main\(\) -> u8\s*\{", "fn main() -> u8 {", src)
         change("fn main() -> u8 {", """fn main() -> std::process::ExitCode {
     run().into()
 }
 
 fn run() -> u8 {""")
+    if "env::try_args()" in src:
         change("env::try_args()", "env::args_os().map(|a| a.into_string()).collect::<Result<Vec<_>, _>>().map(Vec::into_iter)")
+    if name == "cli/src/main.rt" and project == "attested":
+        change("use std::env::{self, Args};", """type Args<'a> = std::slice::Iter<'a, Vec<u8>>;""")
+        change("use std::fs::logged::Logged;", "use std::io::{Read, Write};")
+        change("Logged::metadata(file)", "file.metadata()")
+        change("io::stdout_session()", "io::stdout().lock()")
+        change("io::write(file, &line)", "if file == 1 { io::stdout().write(&line) } else { io::stderr().write(&line) }")
+        change("fn run() -> u8 {", """fn run() -> u8 {
+    let raw: Vec<_> = std::env::args_os().map(OsString::into_vec).collect();""")
+        src = src.replace("env::args()", "raw.iter()").replace(".next_bytes()", ".next().map(Vec::as_slice)")
+    if project == "layertrail" and name == "src/lib.rt":
+        for function in ("decide", "seal"):
+            change(f"fn {function}<T: Drop>", f"fn {function}<T>")
+    if project == "sigma-hits" and name == "cli/src/main.rt":
+        change("use std::{env, io};", "use std::env;\nuse std::io::{self, Read, Write};")
+        change("io::read(0, &mut buf)", "io::stdin().read(&mut buf)")
+        change("io::write(fd, bytes)", "(if fd == 1 { io::stdout().write(bytes) } else { io::stderr().write(bytes) })")
+    if project == "evtx" and ".extend_from_bytes(" in src:
+        src = src.replace(".extend_from_bytes(", ".extend_from_slice(")
+    if project in ("evtx", "aptlint") and "as_os_str().as_bytes()" in src:
+        src += "\nuse std::os::unix::ffi::OsStrExt;\n"
+    if name == "_deps/rattle/examples/zlib/bytes/src/lib.rt":
+        change("use core::simd::prelude::{SimdPartialEq, u8x16, u8x32};", "")
+        change("use core::slice::chunk_at_mut;", """fn chunk_at_mut<const N: usize>(s: &mut [u8], at: usize) -> &mut [u8; N] {
+    (&mut s[at..at+N]).try_into().unwrap()
+}""")
+        change("u8x16::from_slice(s.split_at(at).1.split_at(16).0).to_array()", "s[at..at+16].try_into().unwrap()")
+        change("""(u8x32::from_slice(a)
+        .simd_eq(u8x32::from_slice(b))
+        .to_bitmask()
+        + 1)
+        .trailing_zeros() as usize""", "a.iter().zip(b).take_while(|(x, y)| x == y).count()")
+    if project == "layertrail" and name == "cli/src/store.rs":
+        change("0o400000 | 0o4000", "NOFOLLOW | NONBLOCK")
+        change("    if let Ok(file) = OpenOptions::new()", '    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]\n    if let Ok(file) = OpenOptions::new()')
+        change("open(&child(parent.as_ref().unwrap_or(root), part))?", "open_part(parent.as_ref().unwrap_or(root), part)?")
+        change("symlink_metadata(child(root, name))", "probe_part(root, name)")
+        src += "\n" + FLAGS + "\n" + Path(__file__).with_name("layout.rs").read_text()
     if name == "cli/src/main.rt" and "OsString::from_vec" in src:
         change("use std::ffi::OsString;", "use std::ffi::OsString;\nuse std::os::unix::ffi::{OsStrExt, OsStringExt};")
     if "use std::fs::logged::Reader;" in src:
@@ -144,16 +234,29 @@ fn run() -> u8 {""")
     return src
 
 
+# The pinned upstream shares these four files between ports.
+LINKS = {f"_deps/rattle/examples/zlib/{file}.rt":
+         f"../../../../third_party/{repo}/examples/zlib/{file}.rt"
+         for file, repo in [("inflate/src/tables", "fdeflate"),
+                            ("common/src/bits", "fdeflate"),
+                            ("common/src/output", "zlib-ng"),
+                            ("common/src/tables", "zlib")]}
+
+
 def sources(project):
     for crate, (folder, deps) in PROJECTS[project].items():
         root = Path(folder) / "src"
         if not root.is_dir() or root.is_symlink():
             raise ValueError(f"missing or linked source directory: {root}")
         seen = set()
-        for path in sorted(root.iterdir()):
-            if path.is_symlink() or not path.is_file() or path.suffix not in (".rt", ".rs") or path.stem.casefold() in seen:
+        for path in sorted(root.rglob("*")):
+            if path.is_dir() and not path.is_symlink():
+                continue
+            if path.is_symlink() and str(path.readlink()) != LINKS.get(str(path)):
+                raise ValueError(f"unexpected link: {path}")
+            if not path.is_file() or path.suffix not in (".rt", ".rs") or str(path.with_suffix("")).casefold() in seen:
                 raise ValueError(f"unexpected source: {path}")
-            seen.add(path.stem.casefold())
+            seen.add(str(path.with_suffix("")).casefold())
             yield crate, deps, path
 
 
@@ -196,10 +299,13 @@ version = "0.0.0"
 [dependencies]
 """ + "".join(f'{d} = {{path = "../{d}"}}\n' for d in deps.split()))
         try:
-            data = adapt(str(path), erase(path.read_text(encoding="utf-8")))
+            data = adapt(str(path), erase(path.read_text(encoding="utf-8"), str(path), project), project)
         except ValueError as error:
             raise ValueError(f"{path}: {error}") from error
-        (out / "src" / path.with_suffix(".rs").name).write_text(data, encoding="utf-8")
+        folder = PROJECTS[project][crate][0]
+        result = out / path.relative_to(folder).with_suffix(".rs")
+        result.parent.mkdir(parents=True, exist_ok=True)
+        result.write_text(data, encoding="utf-8")
 
     if project == "runewarn":
         tests = dest / "scanner/tests"
@@ -208,6 +314,12 @@ version = "0.0.0"
 
 
 if __name__ == "__main__":
+    graph = Path("tools/portable/graph.json")
+    if graph.exists():
+        key, = re.findall(r'(?m)^    name = "([a-z_]+)",', Path("MODULE.bazel").read_text())
+        key = key.replace("_", "-")
+        PROJECTS[key] = json.loads(graph.read_bytes())
+        LAUNCHERS[key] = ("git-verify-range",) if key == "git-verify-range" else ()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", choices=PROJECTS)
     parser.add_argument("output", type=Path, nargs="?")

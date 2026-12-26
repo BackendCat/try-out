@@ -6,7 +6,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
+import json
 
 
 def module(name):
@@ -41,6 +42,7 @@ class Release(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         pack.verify(file, other)
 
+    @unittest.skipUnless(any(Path(files[0]).is_file() for files in erase.LAUNCHERS.values()), "legacy graph")
     def test_review_includes_launcher_and_source(self):
         project, = [p for p, files in erase.LAUNCHERS.items() if Path(files[0]).is_file()]
         before = erase.digest(project)
@@ -72,6 +74,23 @@ class Release(unittest.TestCase):
         mount = sys.modules["storage"].Mount(("data",), "bind", "", ("host",))
         with patch.object(sys, "platform", "darwin"), self.assertRaisesRegex(app["Unknown"], "Linux Docker host"):
             list(app["bind_issues"]({}, [], [mount]))
+
+        # An old bind removed by the plan and a first start both bypass bind_issues.
+        # The refusal must escape preview's ordinary overridable warnings.
+        for old in (True, False):
+            opts = Mock(demo=False, old={}, root={}, override=True, only_check=False)
+            opts.command.compose, opts.command.services = [], []
+            opts.command.config.return_value = []
+            opts.command.values.return_value = []
+            volumes = [] if old else [{"type": "bind", "source": "/vm", "target": "/db"}]
+            config = {"name": "demo", "services": {"db": {"volumes": volumes}}}
+            live = [{"Mounts": [{"Type": "bind"}]}] if old else []
+            mocks = dict(settings=Mock(return_value=opts), containers=Mock(return_value=live),
+                         run=Mock(side_effect=[b"2.24", json.dumps(config).encode()]),
+                         read_json=json.loads, gone=Mock(side_effect=AssertionError))
+            with patch.dict(app["main"].__globals__, mocks), patch.object(sys, "platform", "darwin"):
+                with self.assertRaisesRegex(app["DesktopBind"], "Linux Docker host"):
+                    app["main"]([])
 
 
 if __name__ == "__main__":

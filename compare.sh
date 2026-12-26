@@ -16,6 +16,7 @@ case "$app" in
   *) engine=$bin ;;
 esac
 python3 -I "$tool/replay.py" compare "$folder/$engine" tools/portable/cases.json.gz "$base/answers/$app.gz"
+python3 -I "$tool/write.py" compare "$app" "$folder/$engine" "$base/answers"
 if [ "$(uname)" = Darwin ]; then
   export PATH=/usr/bin:/bin:/usr/sbin:/sbin:$base
   xattr -w com.apple.quarantine "0081;00000000;Test;" "$folder/$engine"

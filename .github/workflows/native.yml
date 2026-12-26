@@ -5,52 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
-  host:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, macos-15-intel, ubuntu-24.04-arm, ubuntu-24.04]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
-    steps:
-      - name: Check host and stock tools
-        shell: /bin/bash -e {0}
-        run: |
-          ulimit -f 400000
-          uname -sm
-          /bin/bash --version
-          command -v kubectl && kubectl version --client || true
-          if [ "$(uname)" = Darwin ]; then
-            sw_vers
-            xcrun --find python3
-            /usr/bin/python3 -I -V
-            export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-            d=$(mktemp -d "$RUNNER_TEMP/path space.XXXXXXXX")
-            cd "$d"
-            echo yes > check
-            if test -f CHECK; then echo case-insensitive; fi
-            ln -s check link
-            readlink link
-            sed -n '1p' check
-            stat -f '%z' check
-            date -u '+%Y-%m-%d'
-            shasum -a 256 check
-            /usr/bin/python3 -I - <<'PY'
-          import os
-          for f in ['cafe\u0301', b'bad\xff']:
-              try:
-                  open(f, 'xb').close()
-                  print(repr(f), 'created')
-              except OSError as error:
-                  print(repr(f), error.errno)
-          PY
-          fi
   compare:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-latest
             target: aarch64-apple-darwin
           - runner: macos-15-intel
             target: x86_64-apple-darwin

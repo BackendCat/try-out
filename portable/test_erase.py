@@ -60,7 +60,7 @@ fn f<'a>(x: &'a str)
 
     def test_guarded_edits(self):
         with self.assertRaises(ValueError):
-            tool.adapt("cli/src/main.rt", "fn main() { env::try_args(); }")
+            tool.adapt("cli/src/main.rt", "fn main() { env::try_args(); env::try_args(); }")
         with self.assertRaises(ValueError):
             tool.adapt("cli/src/input.rt", "use std::fs::logged::Reader;")
 
