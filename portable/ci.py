@@ -61,11 +61,28 @@ def build(app, work, target):
                        cwd=work, check=True, **kw)
     cargo("test", "--workspace")
     cargo("build", "--release")
+    cargo("build", "--release", "-p", binary, "--example", "overflow")
+    compare_panics(work / "target" / target / "release/examples/overflow")
     if app in ("layertrail", "aptlint"):
         with (work / "lanes.txt").open("wb") as log:
             cargo("run", "--release", "-p", "bytes", "--example", "lanes", stdout=log)
         compare_lanes(work / "lanes.txt")
     return work / "target" / target / "release" / binary
+
+
+def compare_panics(probe):
+    # Rattle output for overflow.rs from @laneprobe//:arith.
+    rows = [(3, 32, "attempt to add with overflow"),
+            (4, 37, "attempt to subtract with overflow"),
+            (5, 37, "attempt to multiply with overflow"),
+            (6, 37, "attempt to divide by zero"),
+            (7, 12, "portable test")]
+    for n, (line, col, text) in enumerate(rows):
+        p = subprocess.run([probe] + ["x"] * n, capture_output=True, timeout=10)
+        stderr = f"panicked at external/laneprobe+/src/main.rs:{line}:{col}:\n{text}\n"
+        if (p.returncode, p.stdout, p.stderr) != (-4, b"", stderr.encode()):
+            raise ValueError(f"panic {n} differs: {p.returncode}, {p.stdout!r}, {p.stderr!r}")
+    print("5 matching panic calls", flush=True)
 
 
 def compare_lanes(path):

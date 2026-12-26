@@ -1,4 +1,4 @@
-// Match the confined Rattle panic format on the supported Unix targets.
+// Match the Rattle panic format on the supported Unix targets.
 fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
         use std::io::Write;
@@ -16,7 +16,18 @@ fn install_panic_hook() {
         } else {
             message
         };
-        let _ = writeln!(std::io::stderr().lock(), "panicked: {text}");
+        let mut stderr = std::io::stderr().lock();
+        // Rattle shows locations in unconfined Rust, but omits them in
+        // confined code and for the standard library's own write failure.
+        let source = info.location().and_then(|at| {
+            original(at.file(), at.line()).map(|(path, line)| (path, line, at.column()))
+        });
+        if let Some((file, line, col)) = source.filter(|_| !message.starts_with("failed printing to std")) {
+            let _ = writeln!(stderr, "panicked at {file}:{line}:{col}:\n{text}");
+        } else {
+            let _ = writeln!(stderr, "panicked: {text}");
+        }
+        drop(stderr);
         unsafe extern "C" { fn raise(sig: i32) -> i32; }
         // SAFETY: raise takes one integer. SIGILL is 4 on Linux and Darwin.
         unsafe { raise(4); }

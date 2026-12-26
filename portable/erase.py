@@ -4,6 +4,7 @@ This is a narrow release adapter. Never infer general equivalence from it.
 Run from the project root. Review source changes before updating the digest.
 """
 import argparse
+import difflib
 import hashlib
 import json
 from pathlib import Path
@@ -242,7 +243,7 @@ fn run() -> u8 {""")
             change("&reader.into_inner()", "&reader")
     if name.endswith("/src/main.rt") or name.endswith("/src/main.rs"):
         match, = re.findall(r"fn main\(\)(?: -> std::process::ExitCode)? \{", src)
-        change(match, match + "\n    install_panic_hook();")
+        change(match, match + " install_panic_hook();")
         src += "\n" + Path(__file__).with_name("panic.rs").read_text()
     return src
 
@@ -305,6 +306,20 @@ def digest(project):
     return h.hexdigest()
 
 
+def location_table(files):
+    # Retain the original line numbers of unconfined .rs code. File paths
+    # come from Cargo's workspace-relative panic locations.
+    rows = ["fn original(file: &str, line: u32) -> Option<(&'static str, u32)> {",
+            "    match (file, line) {"]
+    for cargo, path, source, translated in files:
+        before = source.splitlines()
+        after = translated.splitlines()
+        for op, i, j, a, b in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
+            if op == "equal" or (op == "replace" and j-i == b-a):
+                rows.append(f'        ("{cargo}", {a+1}..={b}) => Some(("{path}", line - {a} + {i})),')
+    return "\n".join(rows + ["        _ => None,", "    }", "}", ""])
+
+
 def generate(project, dest):
     dest.mkdir(parents=True, exist_ok=False)
     (dest / "Cargo.toml").write_text("""[workspace]
@@ -315,6 +330,7 @@ overflow-checks = true
 panic = "abort"
 strip = true
 """ % list(PROJECTS[project]))
+    files = []
     for crate, deps, path in sources(project):
         out = dest / crate
         (out / "src").mkdir(parents=True, exist_ok=True)
@@ -332,6 +348,22 @@ version = "0.0.0"
         result = out / path.relative_to(folder).with_suffix(".rs")
         result.parent.mkdir(parents=True, exist_ok=True)
         result.write_text(data, encoding="utf-8")
+        if path.suffix == ".rs":
+            files.append((result.relative_to(dest), path, path.read_text(), data))
+        if path.name in ("main.rs", "main.rt"):
+            entry = result
+            binary = crate
+    with entry.open("a", encoding="utf-8") as main:
+        main.write("\n" + location_table(files))
+
+    # Compare a real release build with an independent Rattle overflow probe.
+    sample = Path(__file__).with_name("overflow.rs").read_text()
+    probe = adapt("probe/src/main.rs", sample)
+    name = "examples/overflow.rs"
+    target = dest / binary / name
+    target.parent.mkdir(exist_ok=True)
+    target.write_text(probe + "\n" + location_table([
+        (target.relative_to(dest), "external/laneprobe+/src/main.rs", sample, probe)]))
 
     if "bytes" in PROJECTS[project]:
         examples = dest / "bytes/examples"

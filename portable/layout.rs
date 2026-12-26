@@ -22,15 +22,36 @@ fn open_part(parent: &File, part: &str) -> Check<File> {
     part_at(parent, part).map_err(|_| "cannot open the archive or a part of the layout")
 }
 
-fn probe_part(root: &File, name: &str) -> io::Result<std::fs::Metadata> {
+fn probe_part(root: &File, name: &str) -> io::Result<()> {
     #[cfg(target_os = "linux")]
-    return symlink_metadata(child(root, name));
+    return symlink_metadata(child(root, name)).map(|_| ());
     #[cfg(target_os = "macos")]
     {
-        let mut file = root.try_clone()?;
-        for part in name.split('/') {
-            file = part_at(&file, part)?;
+        use std::ffi::{CString, c_char};
+        unsafe extern "C" {
+            fn readlinkat(dir: i32, name: *const c_char, buf: *mut c_char, size: usize) -> isize;
         }
-        file.metadata()
+        let mut file = root.try_clone()?;
+        let mut parts = name.split('/').peekable();
+        while let Some(part) = parts.next() {
+            match part_at(&file, part) {
+                Ok(next) => file = next,
+                Err(err) => {
+                    // has() asks about the entry itself, like symlink_metadata.
+                    // Only the final component can be a link. open_part still
+                    // refuses to read it, even if its target exists.
+                    if parts.peek().is_none() && !part.is_empty() && part != ".." && part != "." {
+                        let leaf = CString::new(part)?;
+                        let mut byte = 0;
+                        // SAFETY: valid parent fd, NUL-terminated name and one output byte.
+                        if unsafe { readlinkat(file.as_raw_fd(), leaf.as_ptr(), &mut byte, 1) } >= 0 {
+                            return Ok(());
+                        }
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Ok(())
     }
 }

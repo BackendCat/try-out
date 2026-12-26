@@ -6,3 +6,10 @@ See runewarn/tests/judge.py for the four inert Trojan Source fixtures
 by Nicholas Boucher and Ross Anderson and the Unicode data sources.
 See cases/runewarn/unicode.txt for Unicode terms. No cluster is contacted.
 The Mac runs use valid names in 13 cases. Linux checks both spellings.
+
+Seven more public releases follow in public.hash order. The older Git
+checker sees generated unsigned history. Attested sees synthetic files.
+Every candidate must match the x86 Linux release. A separate Rattle probe
+checks failures with overflow checks enabled. Case 100 for layertrail
+is an OCI folder with a dangling index link. As on Linux, discovery must
+see the entry and the subsequent open must refuse it.
