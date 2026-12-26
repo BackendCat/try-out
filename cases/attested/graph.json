@@ -1,0 +1,102 @@
+{
+  "sha256": [
+    "_deps/passhash/hashing/sha256",
+    ""
+  ],
+  "hashing": [
+    "hashing",
+    "sha256"
+  ],
+  "matrix_encoding": [
+    "_deps/ratchet/matrix_encoding",
+    ""
+  ],
+  "entry": [
+    "parts/entry",
+    "sha256 matrix_encoding"
+  ],
+  "exo_bignum_rt": [
+    "third_party/exograph/exo_bignum",
+    ""
+  ],
+  "exo_der_rt": [
+    "third_party/exograph/exo_der",
+    ""
+  ],
+  "exo_ecdsa_rt": [
+    "third_party/exograph/exo_ecdsa",
+    "exo_bignum_rt exo_der_rt"
+  ],
+  "crypto": [
+    "third_party/hognose/crypto",
+    ""
+  ],
+  "signature": [
+    "parts/signature",
+    "exo_ecdsa_rt crypto sha256"
+  ],
+  "x509": [
+    "third_party/hognose/x509",
+    ""
+  ],
+  "envelope": [
+    "parts/envelope",
+    "signature x509"
+  ],
+  "issuance": [
+    "parts/issuance",
+    "signature x509"
+  ],
+  "identity": [
+    "parts/identity",
+    "issuance x509"
+  ],
+  "certificate": [
+    "parts/certificate",
+    "exo_der_rt x509"
+  ],
+  "promise": [
+    "parts/promise",
+    "certificate issuance sha256 signature x509"
+  ],
+  "treelog": [
+    "_deps/treelog",
+    "sha256"
+  ],
+  "merkle": [
+    "parts/merkle",
+    "treelog"
+  ],
+  "rekor": [
+    "parts/rekor",
+    "promise merkle entry envelope sha256 x509"
+  ],
+  "coilson": [
+    "third_party/coilson",
+    ""
+  ],
+  "statement": [
+    "parts/statement",
+    "coilson x509"
+  ],
+  "attested": [
+    "parts/attested",
+    "entry envelope identity issuance promise rekor statement sha256"
+  ],
+  "trusted": [
+    "parts/trusted",
+    "attested entry statement x509 coilson sha256 matrix_encoding"
+  ],
+  "sigstore": [
+    "parts/sigstore",
+    "attested entry rekor statement trusted x509 coilson sha256 matrix_encoding"
+  ],
+  "review": [
+    "review",
+    "attested entry envelope identity sigstore statement x509 trusted coilson matrix_encoding"
+  ],
+  "attested_cli": [
+    "cli",
+    "hashing review sha256"
+  ]
+}

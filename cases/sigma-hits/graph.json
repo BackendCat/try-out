@@ -1,0 +1,34 @@
+{
+  "sigma": [
+    ".",
+    ""
+  ],
+  "grammar": [
+    "grammar",
+    ""
+  ],
+  "document": [
+    "document",
+    "grammar"
+  ],
+  "coilson": [
+    "third_party/coilson",
+    ""
+  ],
+  "projection": [
+    "projection",
+    "coilson"
+  ],
+  "rules": [
+    "rules",
+    "document projection sigma"
+  ],
+  "strict": [
+    "strict",
+    "coilson"
+  ],
+  "sigma_hits": [
+    "cli",
+    "sigma document projection rules strict coilson"
+  ]
+}

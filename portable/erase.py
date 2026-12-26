@@ -84,6 +84,11 @@ def erase(src, name="", project=""):
         if hashlib.sha256(alternate.encode()).hexdigest() != "b32a097080066cf2a1e93da5f68379740a631faefa01bb84d0d29a7fac3e0ef5":
             raise ValueError("changed zstd module")
         src = src.replace(alternate, "")
+    if name in ("hashing/src/lib.rt", "_deps/attested/hashing/src/lib.rt") and "ghost waits:" in src:
+        old = "    ghost waits: { length rest ≡ count % 64 },"
+        if src.count(old) != 1:
+            raise ValueError("changed hash state")
+        src = src.replace(old, "")
     if name in FIELDS:
         for field in FIELDS[name].split():
             src, count = re.subn(r"(?m)^    ghost " + field + r": \{[^{}]*\},$", "", src)
@@ -189,8 +194,16 @@ fn run() -> u8 {""")
         change("fn run() -> u8 {", """fn run() -> u8 {
     let raw: Vec<_> = std::env::args_os().map(OsString::into_vec).collect();""")
         src = src.replace("env::args()", "raw.iter()").replace(".next_bytes()", ".next().map(Vec::as_slice)")
+    if name == "_deps/treelog/src/vectors.rt":
+        # Rattle tests return zero for success. Carry every one into cargo test.
+        def wrapper(m):
+            fn = m[1]
+            return f"#[test]\nfn {fn}() {{ assert_eq!({fn}_status(), 0); }}\nfn {fn}_status() -> u8 {{"
+        src, count = re.subn(r"(?m)^#\[test\]\nfn (\w+)\(\) -> u8 \{$", wrapper, src)
+        if count != 13:
+            raise ValueError("changed treelog test set")
     if project == "layertrail" and name == "src/lib.rt":
-        for function in ("decide", "seal"):
+        for function in (("admit", "extend") if "fn admit<T: Drop>" in src else ()) + ("decide", "seal"):
             change(f"fn {function}<T: Drop>", f"fn {function}<T>")
     if project == "sigma-hits" and name == "cli/src/main.rt":
         change("use std::{env, io};", "use std::env;\nuse std::io::{self, Read, Write};")
@@ -272,7 +285,20 @@ def digest(project):
     for crate, deps, path in sources(project):
         h.update(f"{crate} {deps} {path}\n".encode())
         h.update(hashlib.sha256(path.read_bytes()).digest())
+    # New local crates (even if absent from the graph) need an explicit review.
+    local = sorted(path for path in Path(".").rglob("*")
+                   if not any(part.startswith(".") or part in ("_deps", "bazel-bin",
+                              "bazel-out", "bazel-testlogs") for part in path.parts)
+                   and (path.suffix in (".rt", ".rs", ".bzl") or path.name in ("BUILD", "BUILD.bazel")))
+    for path in local:
+        if path.is_symlink():
+            raise ValueError(f"unreviewed source link: {path}")
+        h.update(f"{path}\n".encode())
+        h.update(hashlib.sha256(path.read_bytes()).digest())
     files = [Path(d) / "BUILD.bazel" for d, _ in PROJECTS[project].values()]
+    for path in (Path("tools/portable/graph.json"), Path("tools/portable/cases.json.gz")):
+        if path.exists():
+            files.append(path)
     for path in files + list(map(Path, ("MODULE.bazel", ".github/workflows/proved.yml", *LAUNCHERS[project]))):
         h.update(f"{path}\n".encode())
         h.update(hashlib.sha256(path.read_bytes()).digest())
@@ -306,6 +332,11 @@ version = "0.0.0"
         result = out / path.relative_to(folder).with_suffix(".rs")
         result.parent.mkdir(parents=True, exist_ok=True)
         result.write_text(data, encoding="utf-8")
+
+    if "bytes" in PROJECTS[project]:
+        examples = dest / "bytes/examples"
+        examples.mkdir()
+        (examples / "lanes.rs").write_bytes(Path(__file__).with_name("lanes.rs").read_bytes())
 
     if project == "runewarn":
         tests = dest / "scanner/tests"

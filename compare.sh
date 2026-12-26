@@ -6,7 +6,7 @@ python3 -I "$tool/test_erase.py"
 python3 -I "$tool/test_package.py"
 python3 -I "$tool/erase.py" "$project" "$work"
 (cd "$work"; cargo test --quiet --offline --workspace --target "$TARGET" && cargo build --quiet --offline --release --target "$TARGET") 2>build.log || { tail -80 build.log; exit 1; }
-archive=$(python3 -I "$tool/package.py" "$app" "$TARGET" "$work/target/$TARGET/release/$bin" out)
+archive=$(python3 -I "$tool/package.py" "$app" "$TARGET" "$work/target/$TARGET/release/$bin" out unused)
 out=$(printf '%s/install cafe\314\201' "$RUNNER_TEMP")
 mkdir -p "$out"
 tar -xzf "$archive" -C "$out"

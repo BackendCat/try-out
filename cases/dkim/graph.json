@@ -1,0 +1,50 @@
+{
+  "crypto": [
+    "third_party/hognose",
+    ""
+  ],
+  "sha256": [
+    "_deps/passhash/hashing/sha256",
+    ""
+  ],
+  "rsa": [
+    "rsa",
+    "crypto sha256"
+  ],
+  "wire": [
+    "wire",
+    ""
+  ],
+  "syntax": [
+    "syntax",
+    "wire"
+  ],
+  "rfc7748": [
+    "_deps/ratchet/curve/third_party/rattle-x25519/rfc7748",
+    ""
+  ],
+  "little_endian": [
+    "_deps/ratchet/curve/little_endian",
+    "rfc7748"
+  ],
+  "sha2_512": [
+    "_deps/ratchet/hashing/sha2_512",
+    ""
+  ],
+  "ed25519": [
+    "_deps/ratchet/curve/ed25519",
+    "little_endian rfc7748 sha2_512"
+  ],
+  "evidence": [
+    "evidence",
+    "rsa wire syntax sha256 ed25519"
+  ],
+  "dkim": [
+    ".",
+    "evidence rsa wire syntax"
+  ],
+  "dkim_check": [
+    "cli",
+    "dkim"
+  ]
+}

@@ -53,6 +53,20 @@ def collect(project, stage):
         run(project, 1, "--files0", data=b"mark\0")
         run(project, 0, "--lines0", data=b"mark\x002-2\x00")
         run(project, 2, "--files0", data=b"plain")
+    elif project == "git-verify-range":
+        env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        subprocess.run(["git", "clone", "-q", stage / "examples/history.bundle", "app"],
+                       check=True, timeout=20, env=env)
+        def commit(rev):
+            return subprocess.check_output(["git", "-C", "app", "rev-parse", rev],
+                                           text=True, env=env, timeout=10).strip()
+        for rev, status in [("HEAD~2", 1), ("HEAD~1", 0), ("HEAD", 3)]:
+            span = commit(rev) + ".." + commit("HEAD")
+            run(project, status, span, "--repo", "app", "--signers", stage / "examples/signers")
+        run(project, 0, commit("HEAD~2") + ".." + commit("HEAD"), "--repo", "app", "--propose")
+    elif project == "layertrail":
+        demo = subprocess.check_output([stage / project, "--example"], timeout=10)
+        run(project, 0, data=demo)
     else:
         raise ValueError(project)
     return results

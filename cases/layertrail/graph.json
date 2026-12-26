@@ -1,0 +1,42 @@
+{
+  "layercheck": [
+    ".",
+    ""
+  ],
+  "sha256": [
+    "_deps/passhash/hashing/sha256",
+    ""
+  ],
+  "hashing": [
+    "_deps/attested/hashing",
+    "sha256"
+  ],
+  "format": [
+    "_deps/rattle/examples/zlib/format",
+    ""
+  ],
+  "lemmas": [
+    "_deps/rattle/examples/zlib/lemmas",
+    "format"
+  ],
+  "bytes": [
+    "_deps/rattle/examples/zlib/bytes",
+    "format lemmas"
+  ],
+  "common": [
+    "_deps/rattle/examples/zlib/common",
+    "bytes format lemmas"
+  ],
+  "inflate": [
+    "_deps/rattle/examples/zlib/inflate",
+    "bytes common format lemmas"
+  ],
+  "zstd_decoder": [
+    "third_party/zstd_decoder",
+    ""
+  ],
+  "layertrail": [
+    "cli",
+    "layercheck hashing inflate common zstd_decoder"
+  ]
+}

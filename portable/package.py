@@ -134,20 +134,32 @@ here=$(cd -P "$(dirname "$source")" && pwd)""")
 
 
 if __name__ == "__main__":
-    project, target, program, output = sys.argv[1:]
-    pack = {"claimloss": claimloss, "keepmounts": keepmounts, "runewarn": runewarn}[project]
+    sys.path.insert(0, str(TOOLS))
+    from archives import PROGRAMS, git_helper, stem as prefix, unpack
+    project, target, program, output, reference = sys.argv[1:]
+    pack = {"claimloss": claimloss, "keepmounts": keepmounts, "runewarn": runewarn}.get(project)
     binary = Path(program)
     verify(binary, target)
-    version, = re.findall(r'\bversion = "(\d+\.\d+\.\d+)"', Path("MODULE.bazel").read_text())
-    stem = f"{project}-{version}-{TARGETS[target][0]}-unproved"
+    stem = f"{prefix(project)}-{TARGETS[target][0]}-unproved"
     dest = Path(output)
     dest.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
         stage = Path(temp) / stem
-        stage.mkdir()
-        shutil.copy2("LICENSE", stage)
-        shutil.copy2(Path("tools/portable/PORTABLE.md"), stage)
-        notices(stage, pack(stage, binary), target)
+        if pack:
+            stage.mkdir()
+            shutil.copy2("LICENSE", stage)
+            files = pack(stage, binary)
+        else:
+            original = unpack(Path(reference), Path(temp) / "original")
+            original.rename(stage)
+            engine = stage / PROGRAMS[project][2]
+            verify(engine, "x86_64-unknown-linux-musl")
+            shutil.copy2(binary, engine)
+            if project == "git-verify-range":
+                git_helper(stage)
+            files = []
+        shutil.copy2(TOOLS / "PORTABLE.md", stage)
+        notices(stage, files, target)
         archive = dest / (stem + ".tar.gz")
         with tarfile.open(archive, "x:gz") as tar:
             tar.add(stage, arcname=stem)

@@ -1,0 +1,22 @@
+{
+  "framing": [
+    ".",
+    ""
+  ],
+  "quoting": [
+    "quoting",
+    ""
+  ],
+  "document": [
+    "document",
+    "quoting"
+  ],
+  "binxml": [
+    "binxml",
+    "document"
+  ],
+  "evtx": [
+    "cli",
+    "framing binxml quoting"
+  ]
+}
