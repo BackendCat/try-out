@@ -1,0 +1,139 @@
+name: Check the four release actions
+on:
+  push:
+    branches: [actions-2612]
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [good, finding, broken, filename]
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare the four inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir context
+          printf 'old\n' > context/old
+          printf 'new\n' > context/new
+          printf 'FROM scratch\nCOPY old /app/.env\n' > context/Dockerfile
+          if [[ $SCENARIO == finding ]]; then echo 'COPY new /app/.env' >> context/Dockerfile; fi
+          docker build -t local:check context
+          name=sample
+          if [[ $SCENARIO == filename ]]; then name=$'one\'quote\nsecond line'; fi
+          image=local:check
+          if [[ $SCENARIO == filename ]]; then
+            image="./$name.tar"
+            docker save -- local:check > "$image"
+          fi
+          cat > "$name.index" <<'INDEX'
+          Package: example
+          Version: 1.0
+          Architecture: amd64
+          Maintainer: Example <example@example.org>
+          Description: sample
+          Depends: needed
+          Filename: pool/example.deb
+          Size: 17
+          SHA256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          INDEX
+          if [[ $SCENARIO == finding ]]; then sed -i '/^Depends:/i It keeps old versions.' "$name.index"; fi
+          url=https://raw.githubusercontent.com/BackendCat/git-verify-range/e9a0a013c564c621db8a0660934fb10083a8d843/example
+          curl -qfsSL --retry 2 "$url/history.bundle" -o history.bundle
+          curl -qfsSL --retry 2 "$url/signers" -o "$name.signers"
+          git clone -q --bare history.bundle app.git
+          base=HEAD^
+          tag=v0.1.0
+          if [[ $SCENARIO == finding ]]; then base=HEAD~2; tag=v0.1.1; fi
+          curl -qfsSL --retry 2 https://github.com/BackendCat/vintage/releases/download/v0.1.0/vintage-0.1.0-linux-x86_64.tar.gz -o "$name.download"
+          {
+            printf 'SAMPLE<<END\n%s\nEND\nIMAGE_INPUT<<END\n%s\nEND\n' "$name" "$image"
+            printf 'EXPECTED_TAG=%s\n' "$tag"
+            printf 'RANGE_INPUT=%s..%s\n' "$(git -C app.git rev-parse "$base")" "$(git -C app.git rev-parse HEAD)"
+          } >> "$GITHUB_ENV"
+          if [[ $SCENARIO == broken ]]; then
+            # Return the small checksum file instead of each archive. Leave the Actions unchanged.
+            mkdir "$RUNNER_TEMP/shim"
+            cat > "$RUNNER_TEMP/shim/curl" <<'SCRIPT'
+          #!/bin/bash
+          if [[ ${!#} == *.tar.gz ]]; then set -- "${@:1:$#-1}" "${!#}.sha256"; fi
+          exec /usr/bin/curl "$@"
+          SCRIPT
+            chmod +x "$RUNNER_TEMP/shim/curl"
+            echo "$RUNNER_TEMP/shim" >> "$GITHUB_PATH"
+          fi
+      - uses: ./layertrail
+        if: "!cancelled()"
+        with:
+          image: ${{ env.IMAGE_INPUT }}
+      - uses: ./aptlint
+        if: "!cancelled()"
+        with:
+          path: ${{ env.SAMPLE }}.index
+      - uses: ./git-verify-range
+        if: "!cancelled()"
+        with:
+          range: ${{ env.RANGE_INPUT }}
+          signers: ${{ env.SAMPLE }}.signers
+          repository: app.git
+      - uses: ./attested
+        if: "!cancelled()"
+        with:
+          file: ${{ env.SAMPLE }}.download
+          repo: BackendCat/vintage
+          tag: ${{ env.EXPECTED_TAG }}
+          workflow: release.yml
+  formats:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Read real engine outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          name=layertrail-0.1.0-linux-x86_64
+          curl -qfsSL --retry 2 "https://github.com/BackendCat/layertrail/releases/download/v0.1.0/$name.tar.gz" -o archive
+          echo '3c2b89c60c6c8f472e19dce5c30d0115bd599f6fcc84f89b049a51d98eba76e3  archive' | sha256sum -c -
+          tar -xzf archive
+          P=$PWD/$name/layertrail
+          mkdir context
+          printf 'old\n' > context/old
+          printf 'new\n' > context/new
+          printf 'FROM scratch\nCOPY old /app/.env\nCOPY new /app/.env\n' > context/Dockerfile
+          docker --version
+          docker buildx version
+          podman --version
+          docker build -t localhost/actions:sample context
+          check() {
+            local result=0
+            "${P:?}" --fail-if-hidden .env "$@" || result=$?
+            echo "layertrail status $result"
+            [[ $result == 1 ]]
+          }
+          docker save localhost/actions:sample | check
+          docker save localhost/actions:sample > saved.tar
+          podman load -i saved.tar
+          podman save localhost/actions:sample | check
+          podman save --format oci-archive localhost/actions:sample | check
+          podman save --format oci-dir -o podman-oci localhost/actions:sample
+          check podman-oci
+          docker buildx create --name actions2612 --driver docker-container --use
+          trap 'docker rm -fv buildx_buildkit_actions26120' EXIT
+          docker buildx build --output type=oci,dest=buildx.tar context
+          check buildx.tar
+          docker buildx build --output type=oci,tar=false,dest=buildx-dir context
+          check buildx-dir
+          docker buildx build --output type=docker,dest=docker.tar context
+          check docker.tar
+          docker buildx build --load -t localhost/actions:loaded context
+          docker save localhost/actions:loaded | check

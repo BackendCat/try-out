@@ -1,0 +1,57 @@
+name: attested
+description: Check a public download against its GitHub build attestation.
+inputs:
+  file:
+    description: Downloaded file to check before opening.
+    required: true
+  repo:
+    description: Expected GitHub owner/repository.
+    required: true
+  tag:
+    description: Expected release tag including any v prefix.
+    required: true
+  workflow:
+    description: Expected workflow file name, such as release.yml.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ARTIFACT: ${{ inputs.file }}
+        REPO: ${{ inputs.repo }}
+        TAG: ${{ inputs.tag }}
+        WORKFLOW: ${{ inputs.workflow }}
+      run: |
+        set -euo pipefail
+        fail() { printf '### attested could not run\n\n%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; exit 2; }
+        [[ $(uname -sm) == 'Linux x86_64' ]] || fail 'Use an x86-64 Linux runner.'
+        work=$(mktemp -d "$RUNNER_TEMP/attested.XXXXXXXX")
+        trap 'rm -rf -- "$work"' EXIT
+        archive=attested-0.1.0-linux-x86_64.tar.gz
+        digest=94bb1505a40f4943118202f8b3b3694d4c42e096ab232679b654136aee685720
+        curl -qfsSL --proto '=https' --retry 2 --max-time 90 -o "$work/archive" \
+          "https://github.com/BackendCat/attested/releases/download/v0.1.0/$archive" || fail 'Release download failed.'
+        echo "$digest  archive" | (cd "$work" && sha256sum --check --status) || fail 'Wrong release SHA-256.'
+        tar -xzf "$work/archive" -C "$work" --strip-components=1 || fail 'Cannot unpack the release.'
+        [[ $REPO =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ ]] || fail 'Supply owner/repository.'
+        [[ -n $TAG && -n $WORKFLOW ]] || fail 'Supply the expected tag and workflow.'
+        [[ $ARTIFACT != -* ]] || ARTIFACT=./$ARTIFACT
+        [[ -f $ARTIFACT ]] || fail 'Supply a downloaded file.'
+        hash=$(sha256sum < "$ARTIFACT") || fail 'Cannot read the file.'
+        curl -qfsSL --proto '=https' --retry 2 --max-time 90 -o "$work/record.json" \
+          "https://api.github.com/repos/$REPO/attestations/sha256:${hash%% *}" || fail 'Cannot fetch the public build record.'
+        gh attestation trusted-root > "$work/root.jsonl" || fail 'Cannot refresh the Sigstore root.'
+        status=0
+        "$work/attested" verify "$ARTIFACT" --repo "$REPO" --tag "$TAG" --workflow "$WORKFLOW" \
+          --bundle "$work/record.json" --root "$work/root.jsonl" > "$work/report" 2>&1 || status=$?
+        # Indent untrusted output as code. Keep it out of runner commands and below the summary limit.
+        {
+          printf '### attested (exit %s)\n\n' "$status"
+          head -c 160000 "$work/report" | tr -d '\000-\010\013-\037\177' | sed 's/^/    /'
+          if (( $(stat -c %s "$work/report") > 160000 )); then
+            printf '\n\nReport truncated. Last lines follow.\n\n'
+            tail -c 16000 "$work/report" | tr -d '\000-\010\013-\037\177' | sed 's/^/    /'
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"

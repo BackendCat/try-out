@@ -1,0 +1,46 @@
+name: layertrail
+description: Fail if a later image layer hides a path matching the pattern.
+inputs:
+  image:
+    description: Local Docker image name, or a saved archive or OCI directory starting with ./ or /.
+    required: true
+  fail-if-hidden:
+    description: One path pattern. Use * to match any hidden path.
+    default: '.env'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        PATTERN: ${{ inputs.fail-if-hidden }}
+      run: |
+        set -euo pipefail
+        fail() { printf '### layertrail could not run\n\n%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; exit 2; }
+        [[ $(uname -sm) == 'Linux x86_64' ]] || fail 'Use an x86-64 Linux runner.'
+        work=$(mktemp -d "$RUNNER_TEMP/layertrail.XXXXXXXX")
+        trap 'rm -rf -- "$work"' EXIT
+        archive=layertrail-0.1.0-linux-x86_64.tar.gz
+        digest=3c2b89c60c6c8f472e19dce5c30d0115bd599f6fcc84f89b049a51d98eba76e3
+        curl -qfsSL --proto '=https' --retry 2 --max-time 90 -o "$work/archive" \
+          "https://github.com/BackendCat/layertrail/releases/download/v0.1.0/$archive" || fail 'Release download failed.'
+        echo "$digest  archive" | (cd "$work" && sha256sum --check --status) || fail 'Wrong release SHA-256.'
+        tar -xzf "$work/archive" -C "$work" --strip-components=1 || fail 'Cannot unpack the release.'
+        [[ -n $IMAGE && -n $PATTERN ]] || fail 'Supply an image and a nonempty pattern.'
+        case $IMAGE in
+          /*|./*|../*) source=$IMAGE ;;
+          *) docker save -- "$IMAGE" > "$work/image.tar" 2> "$work/docker.log" || fail 'Cannot save the local Docker image.'
+             source=$work/image.tar ;;
+        esac
+        status=0
+        "$work/layertrail" --fail-if-hidden "$PATTERN" "$source" > "$work/report" 2>&1 || status=$?
+        # Indent untrusted output as code. Keep it out of runner commands and below the summary limit.
+        {
+          printf '### layertrail (exit %s)\n\n' "$status"
+          head -c 160000 "$work/report" | tr -d '\000-\010\013-\037\177' | sed 's/^/    /'
+          if (( $(stat -c %s "$work/report") > 160000 )); then
+            printf '\n\nReport truncated. Last lines follow.\n\n'
+            tail -c 16000 "$work/report" | tr -d '\000-\010\013-\037\177' | sed 's/^/    /'
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"
