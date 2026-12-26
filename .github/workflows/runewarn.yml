@@ -1,0 +1,10 @@
+name: runewarn
+on: pull_request_target
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: BackendCat/runewarn@v0.1.0
