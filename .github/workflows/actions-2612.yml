@@ -24,7 +24,7 @@ jobs:
           set -euo pipefail
           mkdir context
           printf 'old\n' > context/old
-          printf 'new\n' > context/new
+          printf 'longer\n' > context/new
           printf 'FROM scratch\nCOPY old /app/.env\n' > context/Dockerfile
           if [[ $SCENARIO == finding ]]; then echo 'COPY new /app/.env' >> context/Dockerfile; fi
           docker build -t local:check context
@@ -60,6 +60,10 @@ jobs:
             printf 'EXPECTED_TAG=%s\n' "$tag"
             printf 'RANGE_INPUT=%s..%s\n' "$(git -C app.git rev-parse "$base")" "$(git -C app.git rev-parse HEAD)"
           } >> "$GITHUB_ENV"
+          if [[ $SCENARIO == filename ]]; then
+            hash=$(sha256sum < "$name.download")
+            curl -qsS -D - -o /dev/null "https://api.github.com/repos/BackendCat/vintage/attestations/sha256:${hash%% *}" | grep -iE '^HTTP|^x-ratelimit-'
+          fi
           if [[ $SCENARIO == broken ]]; then
             # Return the small checksum file instead of each archive. Leave the Actions unchanged.
             mkdir "$RUNNER_TEMP/shim"
@@ -108,11 +112,27 @@ jobs:
           P=$PWD/$name/layertrail
           mkdir context
           printf 'old\n' > context/old
-          printf 'new\n' > context/new
+          printf 'longer\n' > context/new
           printf 'FROM scratch\nCOPY old /app/.env\nCOPY new /app/.env\n' > context/Dockerfile
           docker --version
           docker buildx version
           podman --version
+          printf 'new\n' > context/new
+          touch -t 202601010000 context/old context/new
+          docker build -t localhost/actions:equal context
+          docker save localhost/actions:equal > equal.tar
+          "${P:?}" --list equal.tar
+          python3 - <<'PYTHON'
+          import tarfile, json
+          with tarfile.open('equal.tar') as t:
+              for layer in json.load(t.extractfile('manifest.json'))[0]['Layers']:
+                  print(layer)
+                  with tarfile.open(fileobj=t.extractfile(layer)) as contents:
+                      for entry in contents:
+                          print(entry.name, entry.size)
+          PYTHON
+          printf 'longer\n' > context/new
+          touch -t 202601010000 context/new
           docker build -t localhost/actions:sample context
           check() {
             local result=0
